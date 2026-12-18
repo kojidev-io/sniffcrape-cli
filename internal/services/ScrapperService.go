@@ -312,7 +312,7 @@ func (s *ScrapperService) ScrapeColly(pageURL string) (*ScrapeResultResponse, er
 	if strings.Contains(strings.ToLower(contentType), "html") {
 		result.Issues = findIssues(result, invalidJSONLD)
 	} else {
-		result.Issues = []string{"not an HTML page"}
+		result.Issues = []string{IssueNotHTML}
 	}
 	return result, nil
 }

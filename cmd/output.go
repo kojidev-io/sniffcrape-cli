@@ -18,24 +18,31 @@ import (
 const (
 	formatJSON = "json"
 	formatCSV  = "csv"
+	formatText = "text"
 )
 
+// resolveFormat picks the format: the flag first, then the output file
+// extension. Without either, the terminal gets the readable summary.
 func resolveFormat(format, output string) (string, error) {
-	switch strings.ToLower(format) {
-	case formatJSON:
-		return formatJSON, nil
-	case formatCSV:
-		return formatCSV, nil
+	switch format = strings.ToLower(format); format {
+	case formatJSON, formatCSV, formatText:
+		return format, nil
 	case "":
-		if strings.EqualFold(filepath.Ext(output), ".csv") {
+		switch ext := strings.ToLower(filepath.Ext(output)); {
+		case ext == ".csv":
 			return formatCSV, nil
+		case ext == ".txt" || output == "":
+			return formatText, nil
 		}
 		return formatJSON, nil
 	}
-	return "", errors.New("--format must be json or csv")
+	return "", errors.New("--format must be text, json or csv")
 }
 
 func encodeResults(w io.Writer, format string, results []*services.ScrapeResultResponse, asList bool) error {
+	if format == formatText {
+		return encodeText(w, results)
+	}
 	if format == formatCSV {
 		return encodeCSV(w, results)
 	}

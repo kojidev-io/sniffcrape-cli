@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="sniffcrape-cli icon">
+  <rect width="128" height="128" rx="28" fill="#0d1117"/>
+  <!-- magnifying glass -->
+  <circle cx="56" cy="56" r="36" fill="none" stroke="#79c0ff" stroke-width="8"/>
+  <path d="M83 83l24 24" stroke="#79c0ff" stroke-width="11" stroke-linecap="round"/>
+  <!-- spider -->
+  <g fill="none" stroke="#7ee787" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M50 52L40 45 36 35M48 58L36 55 29 61M49 63L39 68 36 77M52 68L47 76 49 85"/>
+    <path d="M62 52L72 45 76 35M64 58L76 55 83 61M63 63L73 68 76 77M60 68L65 76 63 85"/>
+  </g>
+  <g fill="#7ee787">
+    <circle cx="56" cy="48" r="7"/>
+    <ellipse cx="56" cy="63" rx="10" ry="12"/>
+  </g>
+</svg>

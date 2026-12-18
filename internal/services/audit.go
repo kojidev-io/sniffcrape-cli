@@ -7,6 +7,9 @@ import (
 	"unicode/utf8"
 )
 
+// IssueNotHTML is the only issue reported for content that is not an HTML page.
+const IssueNotHTML = "not an HTML page"
+
 // Common limits before search engines truncate the text in their results.
 const (
 	maxTitleLength       = 60

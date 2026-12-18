@@ -64,7 +64,7 @@ func titles(t *testing.T, data string) []string {
 func TestScrapeSingleURL(t *testing.T) {
 	base := setup(t)
 
-	out, err := run("-u", base+"/a")
+	out, err := run("-u", base+"/a", "--format", "json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestScrapeManyURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := run("-u", base+"/a", "-f", "urls.txt", "--concurrency", "2")
+	out, err := run("-u", base+"/a", "-f", "urls.txt", "--concurrency", "2", "--format", "json")
 	if err == nil || !strings.Contains(err.Error(), "1 of 4") {
 		t.Fatalf("error = %v, want 1 of 4 failed", err)
 	}
@@ -141,5 +141,22 @@ func TestSafeCell(t *testing.T) {
 		if got := safeCell(in); got != want {
 			t.Errorf("safeCell(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestScrapeTextByDefault(t *testing.T) {
+	base := setup(t)
+
+	out, err := run("-u", base+"/a", "-u", base+"/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{base + "/a   200", "Title         : /a\n", "Description   : -\n", "IMAGES (0)\n  -\n", "  h1 is missing\n", base + "/b   200"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output misses %q:\n%s", want, out)
+		}
+	}
+	if got := printable("a\x1b[31mb\u009bc"); got != "a[31mbc" {
+		t.Errorf("printable = %q", got)
 	}
 }

@@ -1,6 +1,12 @@
-# 🕷️ sniffcrape-cli
+<div align="center">
 
-> A command-line SEO audit and scraping tool. Give it URLs, get structured data and a list of problems to fix.
+<img src="docs/icon.svg" alt="sniffcrape-cli icon" width="128" height="128">
+
+<h1>sniffcrape-cli</h1>
+
+<p>A command-line SEO audit and scraping tool.<br>Give it URLs, get structured data and a list of problems to fix.</p>
+
+</div>
 
 ![sniffcrape-cli scraping go.dev and listing its SEO issues](docs/screenshot.png)
 
@@ -8,6 +14,7 @@
 
 - 🔍 **SEO audit**: reports missing or weak titles, descriptions, headings, alt text and more
 - 🏷️ **Page data**: meta tags, Open Graph, Twitter Card, H1–H3, images, links, favicons, scripts and JSON-LD
+- 🕸️ **Crawling**: audit a whole website and find broken internal links
 - ⚡ **Bulk scraping**: many URLs in parallel, from flags or a file
 - 📁 **JSON or CSV**: print to stdout or save to a file
 
@@ -50,8 +57,11 @@ go build .
 The examples assume `sniffcrape-cli` is on your `PATH`. Otherwise use `./sniffcrape-cli`, or `.\sniffcrape-cli.exe` on Windows.
 
 ```bash
-# One URL, JSON printed to stdout
+# One URL, full result on screen
 sniffcrape-cli scrape -u https://example.com
+
+# Full data as JSON on screen
+sniffcrape-cli scrape -u https://example.com --format json
 
 # Save as CSV
 sniffcrape-cli scrape -u https://example.com -o result.csv
@@ -70,16 +80,59 @@ sniffcrape-cli scrape -f urls.txt --concurrency 10 -o results.json
 | `-u`, `--url` | | URL to scrape, repeatable |
 | `-f`, `--file` | | File with one URL per line |
 | `-o`, `--output` | stdout | Output file |
-| `--format` | from `--output`, else `json` | `json` or `csv` |
+| `--format` | `text` on screen, else from `--output` | `text`, `json` or `csv` |
 | `--concurrency` | `5` | URLs scraped at the same time |
 | `--timeout` | `15s` | Request timeout |
 | `--user-agent` | `sniffcrape-cli/1.0 (...)` | User-Agent header |
 
 At least one of `--url` or `--file` is required.
 
+### Crawl a whole website
+
+```bash
+sniffcrape-cli crawl https://example.com -o audit.csv
+sniffcrape-cli crawl example.com --max-pages 200
+```
+
+`crawl` starts at one address, follows the internal links and audits every HTML page it finds. Links that fail are logged with the page that links to them, and make the command exit with a non-zero status. It takes the same flags as `scrape` except `--url` and `--file`, plus:
+
+| Flag | Default | Description |
+|---|---|---|
+| `--max-pages` | `50` | Stop after requesting this many URLs |
+
+The JSON output of `crawl` is always a list. `crawl` does not read `robots.txt`, so use it on websites you own or may audit.
+
+### Help
+
+```bash
+sniffcrape-cli -h
+sniffcrape-cli scrape -h
+sniffcrape-cli crawl -h
+```
+
 ## 📄 Output
 
-A shortened result:
+On screen, every result is shown in full, grouped into sections. The beginning looks like this:
+
+```text
+======================================================================
+https://go.dev   200   442 ms
+======================================================================
+
+ISSUES (2)
+  og:image is missing
+  8 image(s) without an alt attribute
+
+PAGE
+  Title         : The Go Programming Language
+  Description   : Go is an open source programming language that makes it simple to build secure, scalable systems.
+  Language      : en
+  ...
+```
+
+The other sections are social preview tags, headings, images, internal, external and other links, scripts, favicons and JSON-LD.
+
+`--format json`, or saving to a `.json` or `.csv` file, gives all the data. A shortened JSON result:
 
 ```json
 {
@@ -108,12 +161,14 @@ A shortened result:
 | `favicons`, `scripts` | Icons and external scripts |
 | `json_ld` | Structured data blocks, such as product price and rating |
 
+- A `.txt` output file gets the same layout as the screen.
 - JSON is a single object for one `--url`, and a list when `--file` or several URLs are given.
 - CSV has one row per URL. List fields are joined with ` | `, and cells that a spreadsheet would read as a formula are prefixed with `'`.
-- Logs go to stderr and to `storage/logs/app.log`, so stdout can be redirected or piped.
+- Logs go to stderr and to `storage/logs/app.log`, so stdout can be redirected or piped (add `--format json` to pipe JSON).
 - A URL that answers with an HTTP error is reported as failed. If some URLs fail, the others are still written and the command exits with a non-zero status. If all fail, nothing is written.
 
 ## ⚠️ Limitations
 
 - JavaScript is not executed, so content rendered in the browser is not seen.
-- Only the URLs you give are scraped. Links are not followed.
+- `scrape` reads only the URLs you give. Use `crawl` to follow links.
+- `crawl` checks internal links only, not external links or files.

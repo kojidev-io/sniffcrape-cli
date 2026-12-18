@@ -39,23 +39,41 @@ func newScrapeCmd() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringArrayVarP(&opts.urls, "url", "u", nil, "URL to scrape (repeatable)")
 	flags.StringVarP(&opts.urlFile, "file", "f", "", "file with one URL per line (# starts a comment)")
-	flags.StringVarP(&opts.output, "output", "o", "", "write the result to this file instead of stdout")
-	flags.StringVar(&opts.format, "format", "", "json or csv (default: from the --output extension, else json)")
-	flags.IntVar(&opts.concurrency, "concurrency", 5, "number of URLs scraped at the same time")
-	flags.DurationVar(&opts.timeout, "timeout", services.DefaultTimeout, "request timeout, e.g. 30s")
-	flags.StringVar(&opts.userAgent, "user-agent", services.DefaultUserAgent, "User-Agent header")
+	addCommonFlags(cmd, &opts)
 	cmd.MarkFlagsOneRequired("url", "file")
 	return cmd
 }
 
+// addCommonFlags defines the flags shared by scrape and crawl.
+func addCommonFlags(cmd *cobra.Command, opts *scrapeOptions) {
+	flags := cmd.Flags()
+	flags.StringVarP(&opts.output, "output", "o", "", "write the result to this file instead of stdout")
+	flags.StringVar(&opts.format, "format", "", "text, json or csv (default: text on screen, else from the --output extension)")
+	flags.IntVar(&opts.concurrency, "concurrency", 5, "number of URLs scraped at the same time")
+	flags.DurationVar(&opts.timeout, "timeout", services.DefaultTimeout, "request timeout, e.g. 30s")
+	flags.StringVar(&opts.userAgent, "user-agent", services.DefaultUserAgent, "User-Agent header")
+}
+
+// validate checks the common flags and returns the output format.
+func (o scrapeOptions) validate() (string, error) {
+	if o.timeout <= 0 {
+		return "", errors.New("--timeout must be greater than zero")
+	}
+	if o.concurrency <= 0 {
+		return "", errors.New("--concurrency must be greater than zero")
+	}
+	return resolveFormat(o.format, o.output)
+}
+
+func (o scrapeOptions) service() *services.ScrapperService {
+	service := services.NewScrapperService()
+	service.Timeout = o.timeout
+	service.UserAgent = o.userAgent
+	return service
+}
+
 func runScrape(cmd *cobra.Command, opts scrapeOptions) error {
-	if opts.timeout <= 0 {
-		return errors.New("--timeout must be greater than zero")
-	}
-	if opts.concurrency <= 0 {
-		return errors.New("--concurrency must be greater than zero")
-	}
-	format, err := resolveFormat(opts.format, opts.output)
+	format, err := opts.validate()
 	if err != nil {
 		return err
 	}
@@ -69,10 +87,7 @@ func runScrape(cmd *cobra.Command, opts scrapeOptions) error {
 	initLogger()
 	logger.Log.Infof("Starting Sniffcrape for %d URL(s)...", len(urls))
 
-	service := services.NewScrapperService()
-	service.Timeout = opts.timeout
-	service.UserAgent = opts.userAgent
-	results := scrapeAll(service, urls, opts.concurrency)
+	results := scrapeAll(opts.service(), urls, opts.concurrency)
 
 	failed := len(urls) - len(results)
 	// With nothing to report, leave an existing output file untouched.
@@ -80,20 +95,8 @@ func runScrape(cmd *cobra.Command, opts scrapeOptions) error {
 		// A list is used whenever several URLs could have been requested, so
 		// the JSON shape does not depend on how many of them succeeded.
 		asList := opts.urlFile != "" || len(urls) > 1
-		var data bytes.Buffer
-		if err := encodeResults(&data, format, results, asList); err != nil {
-			return fmt.Errorf("format result: %w", err)
-		}
-		if opts.output == "" {
-			_, err = cmd.OutOrStdout().Write(data.Bytes())
-		} else {
-			err = writeFile(opts.output, data.Bytes())
-		}
-		if err != nil {
-			return fmt.Errorf("write result: %w", err)
-		}
-		if opts.output != "" {
-			logger.Log.Infof("Saved %d result(s) to %s", len(results), opts.output)
+		if err := writeResults(cmd, opts.output, format, results, asList); err != nil {
+			return err
 		}
 	}
 
@@ -101,6 +104,27 @@ func runScrape(cmd *cobra.Command, opts scrapeOptions) error {
 		return fmt.Errorf("%d of %d URL(s) failed", failed, len(urls))
 	}
 	logger.Log.Info("Scraping completed successfully")
+	return nil
+}
+
+// writeResults writes to the output file, or to stdout when there is none.
+func writeResults(cmd *cobra.Command, output, format string, results []*services.ScrapeResultResponse, asList bool) error {
+	var data bytes.Buffer
+	if err := encodeResults(&data, format, results, asList); err != nil {
+		return fmt.Errorf("format result: %w", err)
+	}
+	var err error
+	if output == "" {
+		_, err = cmd.OutOrStdout().Write(data.Bytes())
+	} else {
+		err = writeFile(output, data.Bytes())
+	}
+	if err != nil {
+		return fmt.Errorf("write result: %w", err)
+	}
+	if output != "" {
+		logger.Log.Infof("Saved %d result(s) to %s", len(results), output)
+	}
 	return nil
 }
 
