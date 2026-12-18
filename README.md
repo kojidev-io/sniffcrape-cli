@@ -1,39 +1,119 @@
 # 🕷️ sniffcrape-cli
 
-> Powerful CLI tool to scrape structured data from any website with ease.
+> A command-line SEO audit and scraping tool. Give it URLs, get structured data and a list of problems to fix.
+
+![sniffcrape-cli scraping go.dev and listing its SEO issues](docs/screenshot.png)
+
+## 📦 Features
+
+- 🔍 **SEO audit**: reports missing or weak titles, descriptions, headings, alt text and more
+- 🏷️ **Page data**: meta tags, Open Graph, Twitter Card, H1–H3, images, links, favicons, scripts and JSON-LD
+- ⚡ **Bulk scraping**: many URLs in parallel, from flags or a file
+- 📁 **JSON or CSV**: print to stdout or save to a file
 
 ## 🚀 Installation
 
-Download the latest release from the [Releases](https://github.com/yourusername/sniffcrape-cli/releases) page, then:
+### Download a release
+
+Download the file for your system from the [Releases](https://github.com/PradnyaKuswara/sniffcrape-cli/releases) page:
+
+| System (x86-64) | File |
+|---|---|
+| Windows | `sniffcrape-cli.exe` |
+| Linux | `sniffcrape-cli-linux` |
+| macOS | `sniffcrape-cli-mac` |
+
+On Linux and macOS, make it executable and give it the short name used below:
 
 ```bash
-# On Windows
-sniffcrape-cli.exe
-
-# On Linux/macOS
-chmod +x sniffcrape-cli
-./sniffcrape-cli
-
+chmod +x sniffcrape-cli-linux            # or sniffcrape-cli-mac
+mv sniffcrape-cli-linux sniffcrape-cli
+./sniffcrape-cli -h
 ```
 
-📦 Features
-🔍 Scrape content from any public URL
-⚡ Fast and lightweight
-🧰 Simple CLI usage
-📁 Output structured data for further processing
+On Windows, run it from the folder you downloaded it to:
+
+```powershell
+.\sniffcrape-cli.exe -h
+```
+
+### Build from source
+
+Requires [Go](https://go.dev/dl/) 1.24 or newer. In the repository folder:
 
 ```bash
-sniffcrape-cli scrap -u <URL>
+go build .
 ```
 
-Example:
+## 🧰 Usage
+
+The examples assume `sniffcrape-cli` is on your `PATH`. Otherwise use `./sniffcrape-cli`, or `.\sniffcrape-cli.exe` on Windows.
 
 ```bash
-sniffcrape-cli scrap -u https://example.com
+# One URL, JSON printed to stdout
+sniffcrape-cli scrape -u https://example.com
+
+# Save as CSV
+sniffcrape-cli scrape -u https://example.com -o result.csv
+
+# Several URLs
+sniffcrape-cli scrape -u https://example.com -u https://example.org
+
+# URLs from a file
+sniffcrape-cli scrape -f urls.txt --concurrency 10 -o results.json
 ```
 
-This command will extract relevant data from the given URL and output the result to the console or file (based on configuration).
+`urls.txt` holds one URL per line. Blank lines and lines starting with `#` are ignored.
 
-```bash
-sniffcrape-cli -h
+| Flag | Default | Description |
+|---|---|---|
+| `-u`, `--url` | | URL to scrape, repeatable |
+| `-f`, `--file` | | File with one URL per line |
+| `-o`, `--output` | stdout | Output file |
+| `--format` | from `--output`, else `json` | `json` or `csv` |
+| `--concurrency` | `5` | URLs scraped at the same time |
+| `--timeout` | `15s` | Request timeout |
+| `--user-agent` | `sniffcrape-cli/1.0 (...)` | User-Agent header |
+
+At least one of `--url` or `--file` is required.
+
+## 📄 Output
+
+A shortened result:
+
+```json
+{
+  "title": "Example Domain",
+  "url": "https://example.com",
+  "status_code": 200,
+  "lang": "en",
+  "issues": [
+    "meta description is missing",
+    "h1 is missing",
+    "canonical link is missing",
+    "og:image is missing"
+  ]
+}
 ```
+
+| Fields | Content |
+|---|---|
+| `issues` | Missing or too long title and description, h1 count, missing canonical, lang, viewport or `og:image`, images without `alt`, `noindex`, invalid JSON-LD |
+| `status_code`, `final_url`, `response_time_ms` | HTTP status, URL after redirects, total fetch time |
+| `title`, `description`, `keywords`, `canonical`, `robots`, `viewport`, `charset`, `author`, `lang` | Page metadata |
+| `og_*`, `twitter_*` | Social preview tags |
+| `h1`, `h2`, `h3` | Headings |
+| `images`, `images_missing_alt` | All images, and those with no `alt` attribute |
+| `links`, `internal_links`, `external_links` | All links, and web links split by host |
+| `favicons`, `scripts` | Icons and external scripts |
+| `json_ld` | Structured data blocks, such as product price and rating |
+
+- JSON is a single object for one `--url`, and a list when `--file` or several URLs are given.
+- CSV has one row per URL. List fields are joined with ` | `, and cells that a spreadsheet would read as a formula are prefixed with `'`.
+- Logs go to stderr and to `storage/logs/app.log`, so stdout can be redirected or piped.
+- A URL that answers with an HTTP error is reported as failed. If some URLs fail, the others are still written and the command exits with a non-zero status. If all fail, nothing is written.
+
+## ⚠️ Limitations
+
+- JavaScript is not executed, so content rendered in the browser is not seen.
+- Only the URLs you give are scraped. Links are not followed.
