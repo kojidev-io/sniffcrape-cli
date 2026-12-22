@@ -9,34 +9,40 @@ permissions:
   contents: write # required to create releases
 
 jobs:
-  build:
-    name: Build binaries
+  release:
+    name: Test, build & release
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Set up Go
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version-file: go.mod
 
-      - name: Build for Windows
-        run: GOOS=windows GOARCH=amd64 go build -o sniffcrape-cli.exe
+      - name: Test
+        run: go test ./...
 
-      - name: Build for Linux
-        run: GOOS=linux GOARCH=amd64 go build -o sniffcrape-cli-linux
+      - name: Build binaries
+        env:
+          CGO_ENABLED: '0'
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          for target in windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            ext=""
+            [ "$GOOS" = "windows" ] && ext=".exe"
+            GOOS=$GOOS GOARCH=$GOARCH go build -trimpath -ldflags "-s -w" \
+              -o "dist/sniffcrape-cli_${VERSION}_${GOOS}_${GOARCH}${ext}" .
+          done
+          cd dist && sha256sum * > checksums.txt
 
-      - name: Build for Mac
-        run: GOOS=darwin GOARCH=amd64 go build -o sniffcrape-cli-mac
-
-      - name: Upload to Release
-        uses: softprops/action-gh-release@v1
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          files: |
-            sniffcrape-cli.exe
-            sniffcrape-cli-linux
-            sniffcrape-cli-mac
-    env:
-      GITHUB_TOKEN: ${{ secrets.APP_TOKEN }}
+          files: dist/*
+          generate_release_notes: true
