@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write # ← Diletakkan di sini, sebelum 'jobs'
+  contents: write # required to create releases
 
 jobs:
   build:

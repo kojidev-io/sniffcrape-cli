@@ -1,14 +1,22 @@
 package services
 
 import (
-	"io"
-	"net/http"
+	"encoding/json"
+	"net/url"
+	"strings"
+	"time"
 
-	customeErrors "github.com/PradnyaKuswara/sniffcrape/pkg/errors"
 	"github.com/gocolly/colly"
 )
 
+const (
+	DefaultTimeout   = 15 * time.Second
+	DefaultUserAgent = "sniffcrape-cli/1.0 (+https://github.com/PradnyaKuswara/sniffcrape-cli)"
+)
+
 type ScrapperService struct {
+	Timeout   time.Duration
+	UserAgent string
 }
 
 type ScrapeResultResponse struct {
@@ -40,34 +48,66 @@ type ScrapeResultResponse struct {
 	Links    []string `json:"links"`
 	Favicons []string `json:"favicons"`
 	Scripts  []string `json:"scripts"`
+
+	FinalUrl       string `json:"final_url"` // after redirects
+	StatusCode     int    `json:"status_code"`
+	ResponseTimeMs int64  `json:"response_time_ms"`
+	Lang           string `json:"lang"`
+
+	InternalLinks    []string          `json:"internal_links"`
+	ExternalLinks    []string          `json:"external_links"`
+	ImagesMissingAlt []string          `json:"images_missing_alt"`
+	JSONLD           []json.RawMessage `json:"json_ld"`
+	Issues           []string          `json:"issues"`
 }
 
 func NewScrapperService() *ScrapperService {
-	return &ScrapperService{}
+	return &ScrapperService{Timeout: DefaultTimeout, UserAgent: DefaultUserAgent}
 }
 
-func (s *ScrapperService) Scrape(url string) (string, error) {
-	resp, err := http.Get(url)
-
-	if err != nil {
-		return "", customeErrors.ErrInternalServer
+// absoluteURL resolves ref against the page URL. An empty ref stays empty
+// instead of resolving to the page itself.
+func absoluteURL(e *colly.HTMLElement, ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
 	}
-
-	if resp.StatusCode != http.StatusOK {
-		return "", customeErrors.ErrDataNotFound
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", customeErrors.ErrInternalServer
-	}
-	defer resp.Body.Close()
-	return string(body), nil
+	return e.Request.AbsoluteURL(ref)
 }
 
-func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error) {
-	// Placeholder for future implementation using Colly
+// cleanText trims text and collapses inner whitespace.
+func cleanText(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// nonEmpty drops empty values. The result is never nil, so it encodes as [].
+func nonEmpty(values []string) []string {
+	result := make([]string, 0, len(values))
+	for _, v := range values {
+		if v != "" {
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
+// unique drops empty and repeated values, keeping the first-seen order.
+func unique(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	result := make([]string, 0, len(values))
+	for _, v := range nonEmpty(values) {
+		if !seen[v] {
+			seen[v] = true
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
+func (s *ScrapperService) ScrapeColly(pageURL string) (*ScrapeResultResponse, error) {
 	c := colly.NewCollector()
+	c.UserAgent = s.UserAgent
+	c.SetRequestTimeout(s.Timeout)
 
 	var (
 		title, description, keywords, canonical string
@@ -80,11 +120,42 @@ func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error)
 		links         []string
 		favicons      []string
 		scripts       []string
+
+		lang          string
+		missingAlt    []string
+		jsonLD        = []json.RawMessage{}
+		invalidJSONLD int
+
+		finalURL    *url.URL
+		statusCode  int
+		contentType string
 	)
+
+	c.OnResponse(func(r *colly.Response) {
+		finalURL = r.Request.URL
+		statusCode = r.StatusCode
+		contentType = r.Headers.Get("Content-Type")
+	})
+
+	c.OnHTML("html", func(e *colly.HTMLElement) {
+		lang = strings.TrimSpace(e.Attr("lang"))
+	})
+
+	// Structured data
+	c.OnHTML(`script[type="application/ld+json"]`, func(e *colly.HTMLElement) {
+		block := []byte(strings.TrimSpace(e.Text))
+		if json.Valid(block) {
+			jsonLD = append(jsonLD, block)
+		} else {
+			invalidJSONLD++
+		}
+	})
 
 	// Title
 	c.OnHTML("title", func(e *colly.HTMLElement) {
-		title = e.Text
+		if title == "" { // ignore later <title> tags, e.g. inside SVG
+			title = cleanText(e.Text)
+		}
 	})
 
 	// Meta Tags
@@ -109,7 +180,7 @@ func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error)
 
 	// Canonical
 	c.OnHTML(`link[rel="canonical"]`, func(e *colly.HTMLElement) {
-		canonical = e.Attr("href")
+		canonical = absoluteURL(e, e.Attr("href"))
 	})
 
 	// Open Graph Tags
@@ -120,10 +191,10 @@ func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error)
 		ogDesc = e.Attr("content")
 	})
 	c.OnHTML(`meta[property="og:image"]`, func(e *colly.HTMLElement) {
-		ogImage = e.Attr("content")
+		ogImage = absoluteURL(e, e.Attr("content"))
 	})
 	c.OnHTML(`meta[property="og:url"]`, func(e *colly.HTMLElement) {
-		ogUrl = e.Attr("content")
+		ogUrl = absoluteURL(e, e.Attr("content"))
 	})
 
 	// Twitter Card Tags
@@ -134,7 +205,7 @@ func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error)
 		twDesc = e.Attr("content")
 	})
 	c.OnHTML(`meta[name="twitter:image"]`, func(e *colly.HTMLElement) {
-		twImage = e.Attr("content")
+		twImage = absoluteURL(e, e.Attr("content"))
 	})
 	c.OnHTML(`meta[name="twitter:card"]`, func(e *colly.HTMLElement) {
 		twCard = e.Attr("content")
@@ -142,26 +213,30 @@ func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error)
 
 	// Headings
 	c.OnHTML("h1", func(e *colly.HTMLElement) {
-		h1s = append(h1s, e.Text)
+		h1s = append(h1s, cleanText(e.Text))
 	})
 	c.OnHTML("h2", func(e *colly.HTMLElement) {
-		h2s = append(h2s, e.Text)
+		h2s = append(h2s, cleanText(e.Text))
 	})
 	c.OnHTML("h3", func(e *colly.HTMLElement) {
-		h3s = append(h3s, e.Text)
+		h3s = append(h3s, cleanText(e.Text))
 	})
 
 	// Images
 	c.OnHTML("img", func(e *colly.HTMLElement) {
-		src := e.Request.AbsoluteURL(e.Attr("src"))
+		src := absoluteURL(e, e.Attr("src"))
 		if src != "" {
 			imageUrls = append(imageUrls, src)
+			// alt="" is valid: it marks a decorative image.
+			if _, ok := e.DOM.Attr("alt"); !ok {
+				missingAlt = append(missingAlt, src)
+			}
 		}
 	})
 
 	// Links
 	c.OnHTML("a[href]", func(e *colly.HTMLElement) {
-		href := e.Request.AbsoluteURL(e.Attr("href"))
+		href := absoluteURL(e, e.Attr("href"))
 		if href != "" {
 			links = append(links, href)
 		}
@@ -169,7 +244,7 @@ func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error)
 
 	// Favicons
 	c.OnHTML(`link[rel="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]`, func(e *colly.HTMLElement) {
-		icon := e.Request.AbsoluteURL(e.Attr("href"))
+		icon := absoluteURL(e, e.Attr("href"))
 		if icon != "" {
 			favicons = append(favicons, icon)
 		}
@@ -177,20 +252,24 @@ func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error)
 
 	// External scripts
 	c.OnHTML("script[src]", func(e *colly.HTMLElement) {
-		src := e.Request.AbsoluteURL(e.Attr("src"))
+		src := absoluteURL(e, e.Attr("src"))
 		if src != "" {
 			scripts = append(scripts, src)
 		}
 	})
 
 	// Start scraping
-	if err := c.Visit(url); err != nil {
+	start := time.Now()
+	if err := c.Visit(pageURL); err != nil {
 		return nil, err
 	}
+	elapsed := time.Since(start)
 
-	return &ScrapeResultResponse{
+	internalLinks, externalLinks := splitLinks(finalURL, unique(links))
+
+	result := &ScrapeResultResponse{
 		Title:       title,
-		Url:         url,
+		Url:         pageURL,
 		Description: description,
 		Keywords:    keywords,
 		Canonical:   canonical,
@@ -209,13 +288,31 @@ func (s *ScrapperService) ScrapeColly(url string) (*ScrapeResultResponse, error)
 		TwImage: twImage,
 		TwCard:  twCard,
 
-		H1:     h1s,
-		H2:     h2s,
-		H3:     h3s,
-		Images: imageUrls,
-		Links:  links,
+		H1:     nonEmpty(h1s),
+		H2:     nonEmpty(h2s),
+		H3:     nonEmpty(h3s),
+		Images: unique(imageUrls),
+		Links:  unique(links),
 
-		Favicons: favicons,
-		Scripts:  scripts,
-	}, nil
+		Favicons: unique(favicons),
+		Scripts:  unique(scripts),
+
+		FinalUrl:       finalURL.String(),
+		StatusCode:     statusCode,
+		ResponseTimeMs: elapsed.Milliseconds(),
+		Lang:           lang,
+
+		InternalLinks:    internalLinks,
+		ExternalLinks:    externalLinks,
+		ImagesMissingAlt: unique(missingAlt),
+		JSONLD:           jsonLD,
+	}
+
+	// Colly only parses HTML, so SEO checks on other content would be noise.
+	if strings.Contains(strings.ToLower(contentType), "html") {
+		result.Issues = findIssues(result, invalidJSONLD)
+	} else {
+		result.Issues = []string{IssueNotHTML}
+	}
+	return result, nil
 }
