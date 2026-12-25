@@ -172,3 +172,7 @@ The other sections are social preview tags, headings, images, internal, external
 - JavaScript is not executed, so content rendered in the browser is not seen.
 - `scrape` reads only the URLs you give. Use `crawl` to follow links.
 - `crawl` checks internal links only, not external links or files.
+
+## License
+
+© 2026 kojidev-io. All rights reserved.
